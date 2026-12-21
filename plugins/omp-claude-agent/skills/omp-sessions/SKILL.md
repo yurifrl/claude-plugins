@@ -1,15 +1,15 @@
 ---
 name: omp-sessions
-description: Open or attach to an omp (oh-my-pi) agent session, prompt it, and be woken when it finishes a turn. This skill should be used whenever the user asks to open, start, spawn, launch, attach to or take over an omp session, a "tern omp session", or an omp pane/split/tab, or to say something to, ask, delegate to, or drive omp. Triggers on "open omp", "omp session", "tern omp", "attach omp", "take over omp", "talk to omp", "ask omp".
+description: Start omp (oh-my-pi) in a herdr tab inside Tern or attach to a running session, prompt it, and be woken when it finishes a turn. This skill should be used whenever the user asks to open, start, spawn, launch, attach to or take over an omp session, a "herdr omp session", or an omp pane/split/tab, or to say something to, ask, delegate to, or drive omp. Triggers on "open omp", "omp session", "herdr omp", "tern omp", "attach omp", "take over omp", "talk to omp", "ask omp".
 ---
 
 # omp sessions
 
-Use the omp-claude-agent tools, never a hand-launched `omp` or `tern send`:
+Use the omp-claude-agent tools, never a hand-launched `omp`:
 
 | Tool | Use |
 |------|-----|
-| `mcp__omp-claude-agent__open` | Start omp in a Tern pane (split right by default) and wait until it is ready |
+| `mcp__omp-claude-agent__open` | Start omp in its own herdr tab inside Tern and wait until it is ready |
 | `mcp__omp-claude-agent__attach` | Take over an omp that is already running (the user's, or another Claude session's) |
 | `mcp__omp-claude-agent__send` | Prompt it and get the final reply; `mode` `steer` / `follow_up` while a turn runs |
 | `mcp__omp-claude-agent__list` | Reachable sessions, their owner (`me`, `other`, `none`), and whether the omp extension is installed |
@@ -22,21 +22,19 @@ Use the omp-claude-agent tools, never a hand-launched `omp` or `tern send`:
 
 ## Rules
 
-0. **You are the orchestrator.** You own the quality and the timeliness of everything your omp sessions do. Give each a clear brief with its check of done, review what it reports before you accept it (read the diff, run the check), send it back when it falls short, and keep every session moving: probe it (rule 7), unblock it, or close it.
-1. **One omp session:** a Tern split right of your pane. Call `open` with no `place`.
-2. **More than one omp session:** all of them go in herdr, one tab each. Call `open` with `several: true` for every one when you know up front; otherwise the second `open` moves the first session into herdr by itself (same conversation, resumed).
+0. **You are the orchestrator.** You own the quality and the timeliness of everything your omp sessions do. Give each a clear brief with its check of done, review what it reports before you accept it (read the diff, run the check), send it back when it falls short, and keep every session moving: probe it (rule 6), unblock it, or close it.
+1. **Open each worker in a herdr tab inside Tern.** Call `open` once per worker.
+2. Give each worker a unique `name`.
 3. **herdr session:** named `claude-<your Claude session id>`, shown in a Tern split right of your pane. `open` creates it; never create it by hand.
 4. **herdr tab label:** the tk task id. Pass `task: "<id>"` to `open`. No task (tests only): the session name is used.
-5. **Task done, session over:** `close` it. That shuts omp down and closes its pane or herdr tab. Never leave a finished omp session running.
-6. `tab` or `down` placement only when the user asks for it.
-7. **Probe running sessions.** While any omp session of yours is working, check on them every 10 minutes or so: `list`, then `state` for each one that is not idle, or read its herdr tab. Look for one waiting on the user (`waitingOnUser`), one idle without having reported, or one that ended. Act on what you find: answer or forward its question, nudge it with `send`, or `close` it. Schedule the next check (a wake-up or a loop) rather than sleeping, and stop once none are running.
+5. **Task done, session over:** `close` it. That shuts omp down and closes its herdr tab. Never leave a finished omp session running.
+6. **Probe running sessions.** While any omp session of yours is working, check on them every 10 minutes or so: `list`, then `state` for each one that is not idle, or read its herdr tab. Look for one waiting on the user (`waitingOnUser`), one idle without having reported, or one that ended. Act on what you find: answer or forward its question, nudge it with `send`, or `close` it. Schedule the next check (a wake-up or a loop) rather than sleeping, and stop once none are running.
 
 ## Commands
 
 | Goal | Call |
 |------|------|
-| One worker | `open({ name, cwd, task })` |
-| N workers for one job | `open({ name, cwd, task, several: true })` per worker |
+| Start a worker | `open({ name, cwd, task })` |
 | Give work | `send({ name, message: "Work tk task <id>: <brief>" })`, or `wait: false` for long work |
 | Task done | `close({ name })` |
 | Hand a session back to the user | `detach({ name })` |
@@ -61,7 +59,7 @@ Only omp processes that load the omp extension are reachable. `open` always load
 
 ## Troubleshooting
 
-- `open` reports omp did not become ready: read the pane with `tern capture <block> --surfaces`; the omp error is there.
+- If omp did not become ready, run the `herdr` pane read command in the `open` error to inspect startup output.
 - "no live omp session": omp exited or the user closed its pane. Open it again, or `list` for others.
 - Startup warnings in the pane (Ollama discovery, an extension failing to load) do not stop the session.
 - Each omp serves HTTP on `~/.cache/omp-claude-agent/<name>/sock`, `<name>` the `open` name or `omp-<pid>`. For a new control, add a route in `extension/omp-claude-agent.ts` and a tool in `hooks/register.ts`.
