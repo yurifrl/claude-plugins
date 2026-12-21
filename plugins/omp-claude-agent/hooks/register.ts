@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 
 // omp-claude-agent (Claude side). Talks to omp sessions through the
-// omp-claude-agent omp extension's unix sockets: opens new ones in a Tern pane,
+// omp-claude-agent omp extension's unix sockets: opens new ones in herdr tabs,
 // attaches to running ones, and submits a prompt here when a turn finishes in a
 // session this Claude session owns (the last one to open, attach to or send to it).
 
@@ -10,8 +10,6 @@ type Session = { name: string; dir: string; sock: string }
 const PLUGIN = 'omp-claude-agent'
 const WAIT_MS = 20_000
 const READY_TIMEOUT_MS = 90_000
-
-const shq = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
 // One watcher per omp session this Claude session owns; while a blocking send
 // waits on a session, the send reports its turn and the watcher stays quiet.
@@ -131,7 +129,7 @@ async function resolve($: any, name?: string): Promise<Session> {
   const only = pick.length === 1 ? pick[0] : undefined
   if (only) return only.session
   if (pick.length === 0) throw new Error('no live omp session; start one with the open tool')
-  throw new Error(`several live omp sessions, pass name: ${pick.map(e => e.session.name).join(', ')}`)
+  throw new Error(`multiple live omp sessions, pass name: ${pick.map(e => e.session.name).join(', ')}`)
 }
 
 function watch($: any, s: Session, since: number) {
@@ -175,37 +173,6 @@ function watch($: any, s: Session, since: number) {
   })()
 }
 
-/**
- * Where omp opens: a split to the right, always, unless the person's own recent
- * words ask for a tab or a split below. A model's own layout preference (say,
- * tabs for several workers) does not count.
- */
-async function placement($: any, asked: unknown): Promise<'right' | 'down' | 'tab'> {
-  if (asked !== 'down' && asked !== 'tab') return 'right'
-  const words = asked === 'tab' ? /\b(tabs?|abas?)\b/i : /\b(down|below|bottom|under|vertical|baixo|embaixo)\b/i
-  try {
-    const recent = await $.session.messages({ last: 12 })
-    if ('deny' in recent) return 'right'
-    const said = recent
-      .filter((m: any) => m.role === 'user' && typeof m.text === 'string' && !m.text.startsWith('<'))
-      .slice(-3)
-      .some((m: any) => words.test(m.text))
-    return said ? asked : 'right'
-  } catch {
-    return 'right'
-  }
-}
-
-// ---- hosts ---------------------------------------------------------------
-//
-// Rules (plain, enforced here):
-// 1. One omp session for this Claude session: a Tern split right of Claude's pane.
-// 2. More than one: every one lives in herdr, one tab each. Opening a second
-//    session moves the first (Tern) one into herdr, resuming its conversation.
-// 3. The herdr session is named claude-<this Claude session id> and is shown in
-//    a Tern split right of Claude's pane.
-// 4. A herdr tab is labelled with the session's tk task id, else its name.
-
 type Herdr = { session: string; tab: string; pane: string }
 
 function herdrName(claudeId: string) {
@@ -245,11 +212,10 @@ async function herdrSession($: any): Promise<{ session: string; workspace: strin
   return { session, workspace }
 }
 
-async function prepare($: any, s: Session, e: any) {
+async function prepare($: any, s: Session) {
   await $.process.run(['mkdir', '-p', s.dir])
-  await $.process.run(['rm', '-f', s.sock, `${s.dir}/block`, `${s.dir}/herdr`])
+  await $.process.run(['rm', '-f', s.sock, `${s.dir}/herdr`])
   await claim($, s)
-  await $.fs.write(`${s.dir}/args.json`, JSON.stringify({ omp_args: e.omp_args ?? [], task: e.task ?? null }))
 }
 
 async function waitReady($: any, s: Session, where: string) {
@@ -259,36 +225,6 @@ async function waitReady($: any, s: Session, where: string) {
   )
   if (ready.exitCode !== 0) throw new Error(`omp did not become ready; read ${where}`)
   return call($, s, 'GET', '/state')
-}
-
-async function launchTern($: any, s: Session, cwd: string, ompArgs: string[], asked: unknown) {
-  // Tern builds one shell line from the launch words and quotes them its own
-  // way, so hand it only plain words: a script that holds the real command.
-  if (!/^[A-Za-z0-9_@%+=:,./-]+$/.test(s.dir)) throw new Error(`state folder has characters Tern cannot launch from: ${s.dir}`)
-  const command = ['exec', 'omp', '-e', `${$.plugin.root}/extension/omp-claude-agent.ts`, ...ompArgs]
-  await $.fs.write(
-    `${s.dir}/launch.sh`,
-    `#!/bin/sh\nexport OMP_CLAUDE_AGENT_DIR=${shq(s.dir)}\n${command.map((word, index) => (index === 0 ? word : shq(word))).join(' ')}\n`,
-  )
-  const launch = ['sh', `${s.dir}/launch.sh`]
-  const pane = (await $.env.get('TERN_PANE')) ?? '@focused'
-  const place = await placement($, asked)
-  const argv =
-    place === 'tab'
-      ? ['tern', 'new', 'tab', '--cwd', cwd, '--json', '--', ...launch]
-      : ['tern', 'split', pane, place, '--cwd', cwd, '--json', '--', ...launch]
-  const started = await $.process.run(argv)
-  if (started.exitCode !== 0) throw new Error(`tern failed: ${started.stderr || started.stdout}`)
-  let block: unknown
-  try {
-    block = JSON.parse(started.stdout).block
-  } catch {
-    block = undefined
-  }
-  // close shuts this pane: the one `open` made, never one omp found itself in.
-  if (block !== undefined) await $.fs.write(`${s.dir}/block`, String(block))
-  const state = await waitReady($, s, `its pane with: tern capture ${block} --surfaces`)
-  return { host: 'tern', place, block, state }
 }
 
 async function launchHerdr($: any, s: Session, cwd: string, ompArgs: string[], label: string) {
@@ -325,47 +261,6 @@ async function launchHerdr($: any, s: Session, cwd: string, ompArgs: string[], l
   return { host: 'herdr', herdr: where, state }
 }
 
-/** Moves a session of this Claude session from Tern into a herdr tab, keeping its conversation. */
-async function moveToHerdr($: any, s: Session) {
-  const state = await call($, s, 'GET', '/state')
-  let saved: any = {}
-  try {
-    saved = JSON.parse(await $.fs.read(`${s.dir}/args.json`))
-  } catch {
-    saved = {}
-  }
-  let block: string | undefined
-  try {
-    block = (await $.fs.read(`${s.dir}/block`)).trim() || undefined
-  } catch {
-    block = undefined
-  }
-  closing.add(s.name)
-  await call($, s, 'POST', '/shutdown')
-  await $.process.run(
-    ['sh', '-c', 'for i in $(seq 50); do kill -0 "$1" 2>/dev/null || exit 0; sleep 0.1; done; kill "$1"', 'sh', String(state.pid)],
-    { timeoutMs: 15_000 },
-  )
-  if (block) await $.process.run(['tern', 'close', block])
-  // omp saves a session file only once it has a message: an empty session
-  // starts fresh in herdr rather than failing to resume.
-  const base = (saved.omp_args ?? []).filter((x: string, i: number, all: string[]) => x !== '--resume' && all[i - 1] !== '--resume')
-  const canResume = Boolean(state.sessionFile) && (await $.fs.exists(state.sessionFile))
-  const args = canResume ? [...base, '--resume', state.sessionId] : base
-  await prepare($, s, { omp_args: saved.omp_args ?? [], task: saved.task ?? undefined })
-  const moved = await launchHerdr($, s, state.cwd, args, saved.task ?? s.name)
-  watch($, s, moved.state.seq)
-  return s.name
-}
-
-/** This Claude session's live omp sessions, and which of them sit in Tern. */
-async function mine($: any, except?: string) {
-  const owned = (await live($)).filter(entry => entry.isMine && entry.session.name !== except)
-  const inTern = []
-  for (const entry of owned) if (!(await $.fs.exists(`${entry.session.dir}/herdr`))) inTern.push(entry)
-  return { owned, inTern }
-}
-
 async function open($: any, e: any) {
   const name: string = e.name ?? `omp-${String(await $.clock.now()).slice(-6)}`
   if (!/^[A-Za-z0-9._-]{1,40}$/.test(name)) throw new Error('name may hold up to 40 letters, digits, ".", "_" and "-"')
@@ -379,22 +274,12 @@ async function open($: any, e: any) {
   const cwd: string = e.cwd ?? (await $.session.cwd())
   const ompArgs: string[] = e.omp_args ?? []
 
-  // Rule 2: a second session puts them all in herdr.
-  const { owned, inTern } = await mine($, name)
-  const useHerdr = e.several === true || owned.length > 0
-  const moved = []
-  if (useHerdr) for (const entry of inTern) moved.push(await moveToHerdr($, entry.session))
-
-  await prepare($, s, e)
-  const opened = useHerdr
-    ? await launchHerdr($, s, cwd, ompArgs, e.task ?? name)
-    : await launchTern($, s, cwd, ompArgs, e.place)
+  await prepare($, s)
+  const opened = await launchHerdr($, s, cwd, ompArgs, e.task ?? name)
   watch($, s, opened.state.seq)
-  const { state, ...where } = opened as any
+  const { state, ...where } = opened
   return {
     name, cwd, sessionId: state.sessionId, model: state.model, ...where,
-    ...(moved.length ? { movedToHerdr: moved } : {}),
-    ...(!useHerdr && e.place && e.place !== (opened as any).place ? { note: `opened as a right split: "${e.place}" needs the user to ask for it` } : {}),
   }
 }
 
@@ -452,12 +337,6 @@ async function send($: any, e: any) {
 async function close($: any, e: any) {
   const s = await resolve($, e.name)
   const state = await call($, s, 'GET', '/state')
-  let block: string | undefined
-  try {
-    block = (await $.fs.read(`${s.dir}/block`)).trim() || undefined
-  } catch {
-    block = undefined // omp the user started: their pane may hold their shell
-  }
   closing.add(s.name)
   try {
     await call($, s, 'POST', '/shutdown')
@@ -469,7 +348,6 @@ async function close($: any, e: any) {
     ['sh', '-c', 'for i in $(seq 50); do kill -0 "$1" 2>/dev/null || exit 0; sleep 0.1; done; kill "$1"', 'sh', String(state.pid)],
     { timeoutMs: 15_000 },
   )
-  if (block) await $.process.run(['tern', 'close', block])
   try {
     const where: Herdr = JSON.parse(await $.fs.read(`${s.dir}/herdr`))
     await $.process.run(['herdr', '--session', where.session, 'tab', 'close', where.tab])
@@ -499,7 +377,7 @@ async function attach($: any, e: any) {
       const { isInstalled } = await installed($)
       throw new Error(isInstalled ? 'no omp session to attach to; start one with the open tool' : `no omp session to attach to. ${INSTALL_HINT}`)
     } else {
-      throw new Error(`several omp sessions, pass name: ${pick.map(entry => `${entry.session.name} (${entry.state.cwd})`).join(', ')}`)
+      throw new Error(`multiple omp sessions, pass name: ${pick.map(entry => `${entry.session.name} (${entry.state.cwd})`).join(', ')}`)
     }
   }
   if (!target) throw new Error('no omp session to attach to')
@@ -516,16 +394,14 @@ const NAME = { type: 'string', description: 'Session name. Optional when exactly
 const tools: Record<string, { description: string; inputSchema: Record<string, unknown> }> = {
   open: {
     description:
-      'Open an omp (oh-my-pi) agent session: the real omp TUI, in a Tern split right of this pane when it is your only one, else in its own tab of your herdr session (opening a second one moves the first into herdr). Use whenever the user asks to open, start or spawn an omp session. Returns once omp is ready. From then on you are prompted automatically whenever a turn in that session finishes without a blocking send waiting for it.',
+      'Open an omp (oh-my-pi) agent session in its own herdr tab inside Tern. This tool starts herdr in a Tern split to your right if needed and reuses it for subsequent tabs. Use whenever the user asks to open, start or spawn an omp session. Returns once omp is ready. From then on you are prompted automatically whenever a turn in that session finishes without a blocking send waiting for it.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Session name (letters, digits, . _ -). Default: omp-<digits>.' },
         cwd: { type: 'string', description: "Directory omp works in. Default: this session's." },
-        place: { type: 'string', enum: ['right', 'down', 'tab'], description: 'Leave unset: omp always opens as a split to the right of this pane. "down" or "tab" is honored only when the user asked for it in their own recent message; never pass it for your own layout preference, such as several sessions at once.' },
         omp_args: { type: 'array', items: { type: 'string' }, description: 'Extra omp flags, e.g. ["--model","opus"].' },
         task: { type: 'string', description: 'tk task id this session works on. Becomes its herdr tab label. Pass it whenever the work has a task.' },
-        several: { type: 'boolean', description: 'Set true when you are about to open more than one omp session: they all go to herdr from the first one.' },
       },
     },
   },
@@ -567,7 +443,7 @@ const tools: Record<string, { description: string; inputSchema: Record<string, u
     inputSchema: { type: 'object', properties: { name: NAME } },
   },
   close: {
-    description: 'Shut an omp session down and close its Tern pane or herdr tab. Call it as soon as the session task is done: never leave a finished omp session running. On an omp the user started, only when they ask.',
+    description: 'Shut an omp session down and close its herdr tab. Call it as soon as the session task is done: never leave a finished omp session running. On an omp the user started, only when they ask.',
     inputSchema: { type: 'object', properties: { name: NAME } },
   },
 }
