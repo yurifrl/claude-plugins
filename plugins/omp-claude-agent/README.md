@@ -1,6 +1,6 @@
 # omp-claude-agent
 
-Lets Claude Code drive the real omp (oh-my-pi) TUI: open a session in a Tern pane or attach to one already running, send it prompts and get the replies, read its state, abort or close it. The Claude session that owns an omp session is prompted automatically whenever a turn there finishes unattended, including turns the user types in the omp pane.
+Lets Claude Code drive the real omp (oh-my-pi) TUI: open a session in a herdr tab inside Tern or attach to one already running, send it prompts and get the replies, read its state, abort or close it. The Claude session that owns an omp session is prompted automatically whenever a turn there finishes unattended, including turns the user types in the omp pane.
 
 One folder, both halves:
 
@@ -12,9 +12,9 @@ One folder, both halves:
 
 While a Claude session drives an omp session, the extension appends a "Driven by Claude Code" section to omp's system prompt each turn: omp reports in its replies, leaves Plannotator (the user's channel, which Claude keeps) alone, and tracks its work in tk where the directory has a tk workspace (without tk's `ask`/`say`/`annotate`, which reach the user). omp used by hand never gets it. Driving starts with `open`, `attach` or `send`, and ends with `detach`, `close`, another Claude session taking over, or the Claude session ending.
 
-Where sessions open: one session is a Tern split right of Claude's pane; with more than one, every session gets its own tab in the herdr session `claude-<Claude session id>` (shown in a Tern split), and opening a second one moves the first there, resuming its conversation. A herdr tab is labelled with the session's tk task id (`task`), else its name. The skill (`skills/omp-sessions`) holds the rules Claude follows: it orchestrates and owns quality and timeliness, closes a session once its task is done, and probes running sessions about every 10 minutes.
+Each omp session opens in its own tab in `claude-<Claude session id>`. Tern displays this herdr session to the right of Claude’s pane. Each tab is labelled with the session's tk task id (`task`), else its name. The skill (`skills/omp-sessions`) holds the rules Claude follows: it orchestrates and owns quality and timeliness, closes a session once its task is done, and probes running sessions about every 10 minutes.
 
-Requires `tern`, `omp` and (for more than one session) `herdr` on `PATH`.
+Requires `tern`, `omp` and `herdr` on `PATH`.
 
 ## Install
 
