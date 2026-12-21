@@ -26,7 +26,7 @@
     {
       "name": "omp-claude-agent",
       "source": "./plugins/omp-claude-agent",
-      "description": "Drive the real omp TUI: open it in a Tern pane or attach to a running one, send prompts, get woken when its turns end"
+      "description": "Drive the real omp TUI: open it in a herdr tab inside Tern or attach to a running one, send prompts, get woken when its turns end"
     }
   ]
 }
